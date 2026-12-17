@@ -13,7 +13,9 @@
         </a>
     </div>
 
-    <p class="history-hint">Abgeschlossene Spiele werden 7 Tage lang gespeichert.</p>
+    <p class="history-hint">
+        {% if history_ttl_days > 0 %}Abgeschlossene Spiele werden {{ '%g'|format(history_ttl_days) }} Tage lang gespeichert.{% else %}Abgeschlossene Spiele werden dauerhaft gespeichert.{% endif %}
+    </p>
 
     <div class="history-controls">
         <div class="history-search">

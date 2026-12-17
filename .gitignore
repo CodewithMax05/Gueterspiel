@@ -7,3 +7,9 @@ __pycache__/
 # Log-Dateien
 logs/
 *.log
+
+# Dokumentation (Konzept, Anleitungen) nicht einchecken
+Gueterspiel_doc/
+
+# Gesicherte Spielhistorie (wird auf dem Server erzeugt)
+data/

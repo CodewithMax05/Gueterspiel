@@ -8,6 +8,7 @@ import time
 import secrets
 import string
 import math
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 from datetime import datetime, timedelta
@@ -570,9 +571,51 @@ game_timers = {}
 game_timer_lock = Lock()
 
 # ---------------------------------------------------------------------------
-# History Store  (abgeschlossene Räume, TTL 7 Tage)
+# History Store  (abgeschlossene Räume, wird in data/game_history.json gesichert)
 # ---------------------------------------------------------------------------
 game_history_store = {}   # room_id → Snapshot-Dict
+
+HISTORY_FILE = os.path.join('data', 'game_history.json')
+# Aufbewahrungsdauer in Tagen; 0 = nie automatisch löschen
+HISTORY_TTL_DAYS = float(os.environ.get('HISTORY_TTL_DAYS', 7))
+
+
+def persist_history():
+    """Schreibt game_history_store nach HISTORY_FILE, damit die History Neustarts übersteht.
+    Erst in eine Temp-Datei, dann os.replace: Bricht der Prozess mitten im Schreiben ab,
+    bleibt die alte Datei vollständig erhalten."""
+    try:
+        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+        tmp_file = HISTORY_FILE + '.tmp'
+        with open(tmp_file, 'w', encoding='utf-8') as f:
+            json.dump(game_history_store, f, ensure_ascii=False)
+        os.replace(tmp_file, HISTORY_FILE)
+    except Exception as e:
+        logger.error("History konnte nicht gespeichert werden: %s", e, exc_info=True)
+
+
+def load_history():
+    """Lädt die gesicherte History beim Start. Eine unlesbare Datei wird umbenannt statt
+    überschrieben, damit die Daten beim nächsten persist_history() nicht verloren gehen."""
+    if not os.path.exists(HISTORY_FILE):
+        return
+    try:
+        with open(HISTORY_FILE, encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception as e:
+        backup = f"{HISTORY_FILE}.defekt-{int(time.time())}"
+        os.replace(HISTORY_FILE, backup)
+        logger.error("History-Datei unlesbar (%s), gesichert als %s – starte mit leerer History", e, backup)
+        return
+
+    for room_id, entry in data.items():
+        # JSON kennt nur String-Schlüssel: Runden- und Gruppennummern wieder als int herstellen
+        entry['group_cooperation'] = {
+            int(rnd): {int(grp): rate for grp, rate in groups.items()}
+            for rnd, groups in entry.get('group_cooperation', {}).items()
+        }
+        game_history_store[room_id] = entry
+    logger.info("%d History-Einträge aus %s geladen", len(data), HISTORY_FILE)
 
 # ---------------------------------------------------------------------------
 # History-Proxy-Klassen
@@ -833,6 +876,7 @@ def save_to_history(room_id):
         'fixed_groups':           fixed_groups,
         'total_players':          real_player_count,
     }
+    persist_history()
 
     logger.info("Raum %s in History gespeichert (%d Runden, %d Spieler)",
                 room_id, room.current_round, real_player_count)
@@ -1207,7 +1251,7 @@ def get_top_players(room, players_dict, initial_coins, n=3):
 @app.route('/history')
 def history_list():
     """History-Seite: listet alle abgeschlossenen Spielsessions auf."""
-    return render_template('history.html')
+    return render_template('history.html', history_ttl_days=HISTORY_TTL_DAYS)
 
 
 @app.route('/history/<room_id>')
@@ -2282,7 +2326,7 @@ def cleanup_old_rooms():
 
     - Beendete Live-Räume:  nach 2 Stunden aufgeräumt.
     - Aktive Live-Räume:    nach 7 Tagen aufgeräumt (Zombie-Räume).
-    - History-Einträge:     nach 7 Tagen gelöscht.
+    - History-Einträge:     nach HISTORY_TTL_DAYS Tagen gelöscht (0 = nie).
     """
     SEVEN_DAYS = 7 * 24 * 3600
 
@@ -2308,11 +2352,17 @@ def cleanup_old_rooms():
             if created_at and (now - created_at) > SEVEN_DAYS:
                 _cleanup_room(room_id, "aktiv > 7 Tage")
 
-        # History-Einträge nach 7 Tagen aufräumen
-        for room_id, entry in list(game_history_store.items()):
-            if (now - entry['completed_at']) > SEVEN_DAYS:
-                game_history_store.pop(room_id, None)
-                logger.info("History-Eintrag %s nach 7 Tagen aufgeräumt", room_id)
+        # History-Einträge nach HISTORY_TTL_DAYS aufräumen (0 = nie)
+        if HISTORY_TTL_DAYS > 0:
+            history_ttl = HISTORY_TTL_DAYS * 24 * 3600
+            removed = False
+            for room_id, entry in list(game_history_store.items()):
+                if (now - entry['completed_at']) > history_ttl:
+                    game_history_store.pop(room_id, None)
+                    removed = True
+                    logger.info("History-Eintrag %s nach %g Tagen aufgeräumt", room_id, HISTORY_TTL_DAYS)
+            if removed:
+                persist_history()
 
 def finish_round(room_id):
     """Beendet die Runde sicher: fehlende Beiträge auf 0 setzen, finale Submit-Status senden,
@@ -2710,7 +2760,8 @@ def handle_remove_player(data):
         'message': 'Sie wurden aus dem Raum entfernt.'
     }, room=target_player_id)
 
-# Hintergrund-Cleanup starten
+# Gesicherte History laden und Hintergrund-Cleanup starten
+load_history()
 spawn(cleanup_old_rooms)
 
 if __name__ == '__main__':

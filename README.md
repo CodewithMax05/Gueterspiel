@@ -53,7 +53,7 @@ Spielleiter erstellt Raum
 - **Backend:** Python 3.x · Flask 3.1 · Flask-SocketIO 5.3
 - **Async:** gevent (WSGI-Server + WebSocket-Handler)
 - **Frontend:** Vanilla JS · Socket.IO Client · Chart.js
-- **Persistenz:** In-Memory (kein Datenbank-Dependency) + JSON-Spielhistorie
+- **Persistenz:** Laufende Spiele nur im Arbeitsspeicher (gehen bei Neustart verloren); abgeschlossene Spiele werden in `data/game_history.json` gesichert und beim Start geladen
 
 ---
 
@@ -99,6 +99,7 @@ FLASK_ENV=development          # production → aktiviert sicherere Cookie-Einst
 ALLOWED_ORIGIN=*               # CORS-Ursprung für Socket.IO (z. B. https://deine-domain.de),
                                # mehrere Adressen kommagetrennt möglich
 HTTPS=true                     # Standard in Production; false bei Betrieb ohne Zertifikat (reines HTTP)
+HISTORY_TTL_DAYS=7             # Aufbewahrung abgeschlossener Spiele in Tagen; 0 = nie löschen
 PORT=5000                      # Port, auf dem die App lauscht
 ```
 
@@ -163,6 +164,7 @@ Gueterspiel/
 ├── requirements.txt
 ├── .env                      # Nicht einchecken!
 ├── logs/                     # Automatisch erzeugt; rotierendes Log
+├── data/                     # Automatisch erzeugt; gesicherte Spielhistorie (game_history.json)
 ├── static/
 │   └── css/                  # Seitenspezifische Stylesheets
 └── templates/
