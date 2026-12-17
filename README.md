@@ -100,6 +100,7 @@ ALLOWED_ORIGIN=*               # CORS-Ursprung für Socket.IO (z. B. https://dei
                                # mehrere Adressen kommagetrennt möglich
 HTTPS=true                     # Standard in Production; false bei Betrieb ohne Zertifikat (reines HTTP)
 HISTORY_TTL_DAYS=7             # Aufbewahrung abgeschlossener Spiele in Tagen; 0 = nie löschen
+ADMIN_PASSWORD=                # Passwort zum Löschen in der Spielhistorie; leer = Löschen deaktiviert
 PORT=5000                      # Port, auf dem die App lauscht
 ```
 

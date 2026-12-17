@@ -578,6 +578,9 @@ game_history_store = {}   # room_id → Snapshot-Dict
 HISTORY_FILE = os.path.join('data', 'game_history.json')
 # Aufbewahrungsdauer in Tagen; 0 = nie automatisch löschen
 HISTORY_TTL_DAYS = float(os.environ.get('HISTORY_TTL_DAYS', 7))
+# Passwort zum Löschen von History-Einträgen; leer = Löschen deaktiviert.
+# Die History ist für jeden Besucher sichtbar, daher darf Löschen nicht ungeschützt sein.
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
 
 
 def persist_history():
@@ -1251,7 +1254,9 @@ def get_top_players(room, players_dict, initial_coins, n=3):
 @app.route('/history')
 def history_list():
     """History-Seite: listet alle abgeschlossenen Spielsessions auf."""
-    return render_template('history.html', history_ttl_days=HISTORY_TTL_DAYS)
+    return render_template('history.html',
+                           history_ttl_days=HISTORY_TTL_DAYS,
+                           history_delete_enabled=bool(ADMIN_PASSWORD))
 
 
 @app.route('/history/<room_id>')
@@ -1670,7 +1675,13 @@ def api_history():
     reverse_order = (sort != 'oldest')
     all_entries   = sorted(entries, key=lambda x: x['completed_at'], reverse=reverse_order)
 
-    start       = (page - 1) * limit
+    # offset (Anzahl bereits angezeigter Einträge) hat Vorrang vor page: Nach dem Löschen
+    # eines Eintrags würde eine seitenbasierte Berechnung sonst einen Eintrag überspringen.
+    try:
+        offset = request.args.get('offset')
+        start  = max(0, int(offset)) if offset is not None else (page - 1) * limit
+    except (ValueError, TypeError):
+        return jsonify({'error': 'Ungültige Parameter'}), 400
     page_slice  = all_entries[start:start + limit]
 
     items = []
@@ -1688,10 +1699,49 @@ def api_history():
             },
         })
     return jsonify({
-        'items':    items,
-        'has_more': (start + limit) < len(all_entries),
-        'total':    len(all_entries),
+        'items':     items,
+        'has_more':  (start + limit) < len(all_entries),
+        'total':     len(all_entries),
+        'total_all': len(game_history_store),   # ungefiltert, für "Alle löschen"
     })
+
+
+def _check_admin_password():
+    """Prüft das Admin-Passwort aus dem JSON-Body. Gibt bei Fehler eine Response zurück, sonst None."""
+    if not ADMIN_PASSWORD:
+        return jsonify({'error': 'Löschen ist deaktiviert (ADMIN_PASSWORD nicht gesetzt).'}), 403
+    password = str((request.get_json(silent=True) or {}).get('password', ''))
+    if not secrets.compare_digest(password.encode('utf-8'), ADMIN_PASSWORD.encode('utf-8')):
+        sleep(1)   # bremst automatisiertes Durchprobieren von Passwörtern
+        logger.warning("History-Löschversuch mit falschem Passwort")
+        return jsonify({'error': 'Falsches Passwort.'}), 403
+    return None
+
+
+@app.route('/api/history/<room_id>', methods=['DELETE'])
+def api_history_delete(room_id):
+    """Löscht einen einzelnen History-Eintrag (Admin-Passwort erforderlich)."""
+    error = _check_admin_password()
+    if error:
+        return error
+    if game_history_store.pop(room_id, None) is None:
+        return jsonify({'error': 'Spiel nicht gefunden – evtl. bereits gelöscht.'}), 404
+    persist_history()
+    logger.info("History-Eintrag %s gelöscht", room_id)
+    return jsonify({'deleted': 1, 'total_all': len(game_history_store)})
+
+
+@app.route('/api/history', methods=['DELETE'])
+def api_history_delete_all():
+    """Löscht alle History-Einträge (Admin-Passwort erforderlich)."""
+    error = _check_admin_password()
+    if error:
+        return error
+    count = len(game_history_store)
+    game_history_store.clear()
+    persist_history()
+    logger.info("Alle %d History-Einträge gelöscht", count)
+    return jsonify({'deleted': count, 'total_all': 0})
 
 
 @app.route('/api/history/<room_id>/evaluation_details')

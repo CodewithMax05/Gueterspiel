@@ -99,6 +99,19 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     color: #fff;
 }
 
+/* "Alle löschen": gleiche Höhe und Rundung wie Suche/Sortierung */
+.history-delete-all {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 0.95em;
+    white-space: nowrap;
+    justify-content: center;
+}
+
 @media (max-width: 480px) {
     .history-controls {
         flex-direction: column;
@@ -106,9 +119,106 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
         gap: 8px;
     }
 
-    .history-sort {
+    .history-sort,
+    .history-delete-all {
         width: 100%;
     }
+}
+
+/* ── Lösch-Buttons ──
+   .btn (styles.css) steht nach .btn-danger und überschreibt dessen roten Hintergrund
+   mit dem lila Verlauf. Für die Lösch-Aktionen hier gezielt das rote Design setzen. */
+.history-delete-all,
+.history-actions .btn-delete,
+#deleteModal .abort-modal-confirm {
+    background: rgba(220, 53, 69, 0.15);
+    border: 1px solid rgba(220, 53, 69, 0.5);
+    color: #ff6b6b;
+}
+
+#deleteModal .abort-modal-confirm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.history-delete-all:hover:not(:disabled),
+.history-actions .btn-delete:hover,
+#deleteModal .abort-modal-confirm:hover:not(:disabled) {
+    background: rgba(220, 53, 69, 0.28);
+    border-color: rgba(220, 53, 69, 0.85);
+}
+
+#deleteModal .abort-modal-confirm:disabled {
+    opacity: 0.6;
+    cursor: wait;
+    transform: none;
+}
+
+.history-delete-all:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.history-delete-all:focus-visible,
+.history-actions .btn:focus-visible {
+    outline: 2px solid #667eea;
+    outline-offset: 2px;
+}
+
+/* Eintrag beim Löschen kurz ausblenden */
+.history-item.removing {
+    opacity: 0;
+    transform: translateX(16px);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .history-item.removing { transition: none; }
+}
+
+/* ── Lösch-Dialog: Passwortfeld + Fehlermeldung ── */
+.delete-password {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+    margin: -8px 0 18px;
+}
+
+.delete-password[hidden] {
+    display: none;
+}
+
+.delete-password label {
+    font-size: 0.85rem;
+    color: #b0b8cc;
+}
+
+.delete-password input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 14px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 10px;
+    color: #fff;
+    font-size: 1rem;   /* ≥ 16px verhindert Auto-Zoom auf iOS */
+    transition: border-color 0.2s, background 0.2s;
+}
+
+.delete-password input:focus {
+    outline: none;
+    border-color: #667eea;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.delete-error {
+    color: #ff6b6b;
+    font-size: 0.88rem;
+    margin: -6px 0 18px;
 }
 
 .history-list {
@@ -264,12 +374,14 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
         gap: 2px;
     }
 
+    /* Ansehen + Löschen nebeneinander: hält die Einträge kompakt */
     .history-actions {
-        flex-direction: column;
+        flex-wrap: nowrap;
         gap: 8px;
     }
 
     .history-actions .btn {
-        width: 100%;
+        min-width: 44px;
+        padding: 10px 12px;
     }
 }

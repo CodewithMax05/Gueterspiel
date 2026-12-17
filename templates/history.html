@@ -26,6 +26,11 @@
             <option value="newest">Neueste zuerst</option>
             <option value="oldest">Älteste zuerst</option>
         </select>
+        {% if history_delete_enabled %}
+        <button type="button" class="btn btn-danger history-delete-all" id="deleteAllBtn" disabled>
+            <i class="fas fa-trash-alt"></i> Alle löschen
+        </button>
+        {% endif %}
     </div>
 
     <div class="history-list" id="historyList">
@@ -35,6 +40,26 @@
         </div>
         <div id="historySentinel" class="scroll-sentinel"></div>
     </div>
+
+    {% if history_delete_enabled %}
+    <!-- Lösch-Bestätigung (Styles: gemeinsamer Bestätigungsdialog in styles.css) -->
+    <div id="deleteModal" class="abort-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <form class="abort-modal" id="deleteForm" novalidate>
+            <div class="abort-modal-icon">🗑️</div>
+            <h2 class="abort-modal-title" id="deleteModalTitle">Spiel löschen?</h2>
+            <p class="abort-modal-text" id="deleteModalText"></p>
+            <div class="delete-password" id="deletePasswordGroup">
+                <label for="deletePassword">Admin-Passwort</label>
+                <input type="password" id="deletePassword" autocomplete="current-password">
+            </div>
+            <p class="delete-error" id="deleteError" role="alert" hidden></p>
+            <div class="abort-modal-actions">
+                <button type="button" class="btn abort-modal-cancel" id="deleteCancelBtn">Abbrechen</button>
+                <button type="submit" class="btn btn-danger abort-modal-confirm" id="deleteConfirmBtn"></button>
+            </div>
+        </form>
+    </div>
+    {% endif %}
 </div>
 {% endblock %}
 
@@ -50,6 +75,12 @@
     let currentQuery    = '';
     let searchDebounce  = null;
     const HISTORY_LIMIT = 10;
+
+    // Löschen
+    const DELETE_ENABLED = {{ history_delete_enabled|tojson }};
+    let totalAll      = 0;     // Anzahl aller gespeicherten Spiele (ungefiltert)
+    let adminPassword = '';    // nach erstem erfolgreichen Löschen für diese Seite gemerkt (nur im Speicher)
+    let pendingDelete = null;  // { mode: 'one' | 'all', roomId, element }
 
     document.addEventListener('DOMContentLoaded', function() {
         const historyList = document.getElementById('historyList');
@@ -86,6 +117,8 @@
             });
         }
 
+        if (DELETE_ENABLED) initDeleteModal();
+
         loadMoreHistory();
     });
 
@@ -112,11 +145,12 @@
         const indicator = document.getElementById('historyLoadingIndicator');
         if (indicator) indicator.style.display = 'flex';
 
+        // offset = bereits angezeigte Einträge; bleibt auch nach dem Löschen einzelner Einträge korrekt
         const params = new URLSearchParams({
-            page:  historyPage,
-            limit: HISTORY_LIMIT,
-            sort:  currentSort,
-            q:     currentQuery,
+            offset: document.querySelectorAll('#historyList .history-item').length,
+            limit:  HISTORY_LIMIT,
+            sort:   currentSort,
+            q:      currentQuery,
         });
 
         fetch(`/api/history?${params.toString()}`)
@@ -144,6 +178,8 @@
 
                 historyHasMore = data.has_more;
                 historyPage++;
+                totalAll = data.total_all;
+                updateDeleteAllButton();
                 historyLoading = false;
                 if (indicator) indicator.style.display = 'none';
 
@@ -175,12 +211,19 @@
         });
         const roundLabel = entry.current_round === 1 ? '1 Runde' : `${entry.current_round} Runden`;
 
+        const roomId = escHtml(entry.room_id);
+        const deleteBtn = DELETE_ENABLED
+            ? `<button type="button" class="btn btn-danger btn-delete" title="Spiel löschen" aria-label="Spiel ${roomId} löschen">
+                   <i class="fas fa-trash-alt"></i>
+               </button>`
+            : '';
+
         const el = document.createElement('div');
         el.className = 'history-item';
         el.innerHTML = `
             <div class="history-info">
                 <div class="history-title">
-                    <strong>Raum ${entry.room_id}</strong>
+                    <strong>Raum ${roomId}</strong>
                     <span class="history-date">${dateStr}</span>
                 </div>
                 <div class="history-meta">
@@ -191,12 +234,166 @@
                 </div>
             </div>
             <div class="history-actions">
-                <a href="/history/${entry.room_id}" class="btn btn-secondary" title="Auswertung ansehen">
+                <a href="/history/${roomId}" class="btn btn-secondary" title="Auswertung ansehen" aria-label="Auswertung von Raum ${roomId} ansehen">
                     <i class="fas fa-eye"></i>
                 </a>
+                ${deleteBtn}
             </div>
         `;
+        if (DELETE_ENABLED) {
+            el.querySelector('.btn-delete').addEventListener('click', () => openDeleteModal('one', entry.room_id, el));
+        }
         return el;
+    }
+
+    // ----------------------------------------------------------------
+    // Löschen (einzeln / alle)
+    // ----------------------------------------------------------------
+    function initDeleteModal() {
+        const modal = document.getElementById('deleteModal');
+        document.getElementById('deleteAllBtn').addEventListener('click', () => openDeleteModal('all'));
+        document.getElementById('deleteCancelBtn').addEventListener('click', closeDeleteModal);
+        document.getElementById('deleteForm').addEventListener('submit', submitDelete);
+        // Schließen per Klick neben den Dialog oder mit Escape
+        modal.addEventListener('click', e => { if (e.target === modal) closeDeleteModal(); });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && modal.classList.contains('visible')) closeDeleteModal();
+        });
+    }
+
+    function updateDeleteAllButton() {
+        const btn = document.getElementById('deleteAllBtn');
+        if (btn) btn.disabled = totalAll === 0;
+    }
+
+    function gamesLabel(n) {
+        return n === 1 ? '1 Spiel' : `${n} Spiele`;
+    }
+
+    function openDeleteModal(mode, roomId = null, element = null) {
+        if (mode === 'all' && totalAll === 0) return;
+        pendingDelete = { mode, roomId, element };
+
+        const title = document.getElementById('deleteModalTitle');
+        const text  = document.getElementById('deleteModalText');
+        if (mode === 'all') {
+            title.textContent = 'Alle Spiele löschen?';
+            text.innerHTML = `Alle <strong>${gamesLabel(totalAll)}</strong> in der Historie werden mit ihren Auswertungen endgültig gelöscht`
+                + (currentQuery ? ' – auch die, die durch die Suche gerade ausgeblendet sind.' : '.')
+                + '<br>Das kann nicht rückgängig gemacht werden.';
+        } else {
+            title.textContent = 'Spiel löschen?';
+            text.innerHTML = `Raum <strong>${escHtml(roomId)}</strong> wird mit seiner Auswertung endgültig gelöscht.`
+                + '<br>Das kann nicht rückgängig gemacht werden.';
+        }
+
+        resetDeleteConfirmButton();
+        hideDeleteError();
+        const input = document.getElementById('deletePassword');
+        input.value = '';
+        // Passwortfeld nur zeigen, solange noch kein Passwort bestätigt wurde
+        document.getElementById('deletePasswordGroup').hidden = !!adminPassword;
+
+        document.getElementById('deleteModal').classList.add('visible');
+        (adminPassword ? document.getElementById('deleteCancelBtn') : input).focus();
+    }
+
+    function closeDeleteModal() {
+        document.getElementById('deleteModal').classList.remove('visible');
+        pendingDelete = null;
+    }
+
+    function resetDeleteConfirmButton() {
+        const btn = document.getElementById('deleteConfirmBtn');
+        btn.disabled = false;
+        btn.innerHTML = pendingDelete && pendingDelete.mode === 'all'
+            ? `<i class="fas fa-trash-alt"></i> Alle ${totalAll} löschen`
+            : '<i class="fas fa-trash-alt"></i> Löschen';
+    }
+
+    function showDeleteError(message) {
+        const el = document.getElementById('deleteError');
+        el.textContent = message;
+        el.hidden = false;
+    }
+
+    function hideDeleteError() {
+        document.getElementById('deleteError').hidden = true;
+    }
+
+    function submitDelete(e) {
+        e.preventDefault();
+        if (!pendingDelete) return;
+
+        const input    = document.getElementById('deletePassword');
+        const password = adminPassword || input.value;
+        if (!password) {
+            showDeleteError('Bitte das Admin-Passwort eingeben.');
+            input.focus();
+            return;
+        }
+
+        const { mode, roomId, element } = pendingDelete;
+        const btn = document.getElementById('deleteConfirmBtn');
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Wird gelöscht…';
+        hideDeleteError();
+
+        const url = mode === 'all' ? '/api/history' : `/api/history/${encodeURIComponent(roomId)}`;
+        fetch(url, {
+            method:  'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ password }),
+        })
+            .then(r => r.json().catch(() => ({})).then(data => ({ ok: r.ok, status: r.status, data })))
+            .then(({ ok, status, data }) => {
+                if (status === 404 && element) {
+                    // Eintrag war schon weg (z. B. in einem anderen Tab gelöscht) – Liste angleichen
+                    closeDeleteModal();
+                    removeHistoryElement(element);
+                    showNotification('Dieses Spiel war bereits gelöscht.', 'info', 3000);
+                    return;
+                }
+                if (!ok) {
+                    if (status === 403) {
+                        adminPassword = '';
+                        document.getElementById('deletePasswordGroup').hidden = false;
+                        input.value = '';
+                        input.focus();
+                    }
+                    showDeleteError(data.error || `Löschen fehlgeschlagen (Fehler ${status}).`);
+                    resetDeleteConfirmButton();
+                    return;
+                }
+
+                adminPassword = password;
+                totalAll = data.total_all;
+                updateDeleteAllButton();
+                closeDeleteModal();
+
+                if (mode === 'all') {
+                    resetAndReloadHistory();
+                    showNotification(`${gamesLabel(data.deleted)} gelöscht.`, 'success', 3000);
+                } else {
+                    removeHistoryElement(element);
+                    showNotification(`Raum ${escHtml(roomId)} gelöscht.`, 'success', 3000);
+                }
+            })
+            .catch(() => {
+                showDeleteError('Keine Verbindung zum Server. Bitte erneut versuchen.');
+                resetDeleteConfirmButton();
+            });
+    }
+
+    function removeHistoryElement(element) {
+        element.classList.add('removing');
+        setTimeout(() => {
+            element.remove();
+            // Liste leer geworden: Rest nachladen bzw. Leer-Hinweis anzeigen
+            if (!document.querySelector('#historyList .history-item')) {
+                resetAndReloadHistory();
+            }
+        }, 250);
     }
 </script>
 {% endblock %}
