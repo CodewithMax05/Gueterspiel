@@ -77,15 +77,26 @@ app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY')
 if not app.config['SECRET_KEY']:
     raise ValueError("SECRET_KEY nicht gesetzt!")
 
+# Secure-Cookies werden vom Browser nur über HTTPS gesendet. Standard: an in Production.
+# Für reinen HTTP-Betrieb (z. B. Uni-VM ohne Zertifikat) HTTPS=false in der .env setzen,
+# sonst wird der Session-Cookie verworfen und der Spielleiter kann kein Spiel erstellen.
+use_https = os.environ.get('HTTPS', 'true' if is_production else 'false').strip().lower() == 'true'
+
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.config['SESSION_COOKIE_SECURE'] = is_production
+app.config['SESSION_COOKIE_SECURE'] = use_https
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_PERMANENT'] = True
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=8)
 
+# ALLOWED_ORIGIN darf mehrere Adressen enthalten, kommagetrennt
+# (z. B. öffentliche IP und interne VM-Adresse für Tests per VPN).
+_allowed_origin = os.environ.get('ALLOWED_ORIGIN', '*').strip()
+cors_origins = '*' if _allowed_origin == '*' else [o.strip() for o in _allowed_origin.split(',') if o.strip()]
+logger.info("HTTPS-Cookies=%s, erlaubte Origins=%s", use_https, cors_origins)
+
 socketio = SocketIO(
     app,
-    cors_allowed_origins=os.environ.get('ALLOWED_ORIGIN', '*'),
+    cors_allowed_origins=cors_origins,
     manage_session=True,
     logger=not is_production,  # Logger nur in Development
     engineio_logger=not is_production,  # EngineIO Logger nur in Development

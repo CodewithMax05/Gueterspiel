@@ -96,8 +96,13 @@ SECRET_KEY=dein-geheimer-schluessel-hier
 
 # Optionale Felder
 FLASK_ENV=development          # production → aktiviert sicherere Cookie-Einstellungen
-ALLOWED_ORIGIN=*               # CORS-Ursprung für Socket.IO (z. B. https://deine-domain.de)
+ALLOWED_ORIGIN=*               # CORS-Ursprung für Socket.IO (z. B. https://deine-domain.de),
+                               # mehrere Adressen kommagetrennt möglich
+HTTPS=true                     # Standard in Production; false bei Betrieb ohne Zertifikat (reines HTTP)
+PORT=5000                      # Port, auf dem die App lauscht
 ```
+
+> **Betrieb ohne HTTPS:** Mit `FLASK_ENV=production` werden Session-Cookies standardmäßig nur über HTTPS gesendet. Läuft die App nur über HTTP, muss `HTTPS=false` gesetzt sein – sonst kann kein Spiel erstellt werden.
 
 > **Tipp:** Einen sicheren Key generieren:
 > ```bash
