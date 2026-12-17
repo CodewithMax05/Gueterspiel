@@ -167,7 +167,8 @@ Gueterspiel/
 ├── logs/                     # Automatisch erzeugt; rotierendes Log
 ├── data/                     # Automatisch erzeugt; gesicherte Spielhistorie (game_history.json)
 ├── static/
-│   └── css/                  # Seitenspezifische Stylesheets
+│   ├── css/                  # Seitenspezifische Stylesheets
+│   └── img/qr-code.png       # QR-Code für Teilnehmende (http://194.95.197.220:2222)
 └── templates/
     ├── base.html             # Gemeinsames Layout: Socket.IO-Setup, Timer, Navigation
     ├── index.html            # Startseite
